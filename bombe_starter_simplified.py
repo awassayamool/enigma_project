@@ -282,10 +282,19 @@ class BombeSimulator:
         Recommended initial exercise: supply 2-5 possible initial windows, NOT
         all 17,576. The optional partner list enables a classroom hypothesis.
         """
-        # TODO 6: For each candidate starting window and each hypothesized
-        # partner, call propagate(). Discard contradictions and report all
-        # surviving partial hypotheses. Never claim they are complete keys.
-        raise NotImplementedError('TODO 6: BombeSimulator.run_menu')
+        # Default to the highest-degree letter in the menu.
+        if test_letter is None:
+            test_letter = menu.suggested_test_letter()
+
+        stops = []
+        for positions in positions_to_try:
+            for partner in partners:
+                try:
+                    stops.append(self.propagate(menu, order, positions,
+                                                test_letter, partner, max_pairs))
+                except ValueError:
+                    continue  # contradiction or too many pairs: not a stop
+        return stops
 
 
 class CandidateChecker:
@@ -299,10 +308,20 @@ class CandidateChecker:
         self._ciphertext = normalize(ciphertext)
 
     def check(self, order: tuple[str, str, str], positions: str, pairs=()) -> dict:
-        # TODO 7: Build a fresh completed Phase 1 machine with ALL proposed
-        # plugboard pairs, decrypt the ciphertext, and check its crib slice.
-        # Return a dict matching the documented instructor interface.
-        raise NotImplementedError('TODO 7: CandidateChecker.check')
+        # A fresh Phase 1 machine with the FULL proposed settings.
+        machine = make_machine(positions=positions, pairs=pairs, order=order)
+        plaintext = machine.process_text(self._ciphertext)
+        start = self.menu.offset
+        crib_slice = plaintext[start:start + len(self.menu.crib)]
+        return {
+            'order': tuple(order),
+            'positions': positions.upper(),
+            'pairs': tuple(sorted(''.join(sorted(p.upper())) for p in pairs)),
+            'offset': start,
+            'plaintext': plaintext,
+            'crib_slice': crib_slice,
+            'matches_crib': crib_slice == self.menu.crib,
+        }
 
 
 def main():
