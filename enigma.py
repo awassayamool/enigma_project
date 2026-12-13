@@ -337,9 +337,13 @@ class Reflector:
             ...
             ValueError: Reflector must pair different contacts reciprocally
         """
-        # TODO 5: Build self._mapping using _permutation(wiring).
-        # Reject any map with map[i] == i or map[map[i]] != i.
-        raise NotImplementedError("TODO 5: Reflector.__init__")
+        # _permutation checks it is a valid A-Z permutation, then we check
+        # that no contact maps to itself and that every pair is two-way.
+        mapping = _permutation(wiring)
+        for i, j in enumerate(mapping):
+            if i == j or mapping[j] != i:
+                raise ValueError("Reflector must pair different contacts reciprocally")
+        self._mapping = mapping
 
     def reflect(self, signal):
         """Return the contact paired with the integer ``signal`` index.
@@ -351,8 +355,8 @@ class Reflector:
             >>> (reflector.reflect(0), reflector.reflect(24))
             (24, 0)
         """
-        # TODO 5: Return the mapped integer (0..25).
-        raise NotImplementedError("TODO 5: Reflector.reflect")
+        # The pairing is the same in both directions, so one lookup is enough.
+        return self._mapping[signal]
 
 
 class EnigmaMachine:
@@ -379,8 +383,14 @@ class EnigmaMachine:
             >>> machine.positions
             'ADU'
         """
-        # TODO 6: Reject duplicate rotor names and store each component.
-        raise NotImplementedError("TODO 6: EnigmaMachine.__init__")
+        # A real machine cannot hold two rotors of the same type.
+        if len({left.name, middle.name, right.name}) != 3:
+            raise ValueError("Each rotor type may be installed only once")
+        self._left = left
+        self._middle = middle
+        self._right = right
+        self._reflector = reflector
+        self._plugboard = plugboard
 
     @property
     def positions(self):
@@ -390,8 +400,8 @@ class EnigmaMachine:
             >>> make_machine(positions="BFX").positions
             'BFX'
         """
-        # TODO 6: Return L-M-R window letters, for example 'ADU'.
-        raise NotImplementedError("TODO 6: EnigmaMachine.positions")
+        # Join the three window letters in left-middle-right order.
+        return self._left.position + self._middle.position + self._right.position
 
     def set_positions(self, letters):
         """Reset all rotor windows to the three letters supplied.
@@ -411,8 +421,15 @@ class EnigmaMachine:
             >>> machine.positions  # Invalid input must not change positions.
             'ADU'
         """
-        # TODO 6: Validate all three letters FIRST, then reset positions.
-        raise NotImplementedError("TODO 6: EnigmaMachine.set_positions")
+        if not isinstance(letters, str) or len(letters) != 3:
+            raise ValueError("Starting windows must be three letters")
+        letters = letters.upper()
+        # Validate all three letters first so a bad input changes nothing.
+        for letter in letters:
+            _index(letter)
+        self._left.position = letters[0]
+        self._middle.position = letters[1]
+        self._right.position = letters[2]
 
     def _step_rotors(self):
         """Advance rotors before encrypting a letter, including double-step.
@@ -433,10 +450,15 @@ class EnigmaMachine:
             >>> machine._step_rotors(); machine.positions
             'BFX'
         """
-        # TODO 7: Check middle and right notch states BEFORE movement.
-        # Right moves always; middle moves if right OR middle is at its
-        # notch; left moves if middle is at its notch.
-        raise NotImplementedError("TODO 7: EnigmaMachine._step_rotors")
+        # Read both notch flags first, so one rotor moving cannot change
+        # the decision about another rotor in the same keypress.
+        middle_at_notch = self._middle.at_notch
+        right_at_notch = self._right.at_notch
+        if middle_at_notch:
+            self._left.advance()
+        if middle_at_notch or right_at_notch:
+            self._middle.advance()
+        self._right.advance()
 
     def encipher_letter(self, letter):
         """Encrypt one A-Z letter; uppercase input is not required.
@@ -456,10 +478,20 @@ class EnigmaMachine:
             >>> machine.positions  # Stepping happened first: AAA -> AAB.
             'AAB'
         """
-        # TODO 8: Convert to index; step BEFORE electrical traversal;
-        # plugboard -> right/middle/left forward -> reflector ->
-        # left/middle/right backward -> plugboard -> letter.
-        raise NotImplementedError("TODO 8: EnigmaMachine.encipher_letter")
+        # Convert first so a bad letter raises ValueError before any rotor moves.
+        signal = _index(letter.upper() if isinstance(letter, str) else letter)
+        # The rotors step BEFORE the electrical path is traced.
+        self._step_rotors()
+        signal = self._plugboard.swap(signal)
+        # Forward trip: right -> middle -> left.
+        for rotor in (self._right, self._middle, self._left):
+            signal = rotor.forward(signal)
+        signal = self._reflector.reflect(signal)
+        # Return trip: left -> middle -> right.
+        for rotor in (self._left, self._middle, self._right):
+            signal = rotor.backward(signal)
+        signal = self._plugboard.swap(signal)
+        return ALPHABET[signal]
 
     def process_text(self, message):
         """Encrypt a full message and return uppercase letters only.
@@ -484,9 +516,13 @@ class EnigmaMachine:
             >>> machine.positions  # No letters: no stepping.
             'AAA'
         """
-        # TODO 8: Process uppercase A-Z; drop other characters without
-        # advancing the rotors. Return a ciphertext string.
-        raise NotImplementedError("TODO 8: EnigmaMachine.process_text")
+        # Only A-Z characters reach encipher_letter, so skipped characters
+        # never advance the rotors.
+        output = []
+        for char in message.upper():
+            if char in ALPHABET:
+                output.append(self.encipher_letter(char))
+        return "".join(output)
 
 
 def make_machine(positions="AAA", pairs=(), order=("I", "II", "III")):
