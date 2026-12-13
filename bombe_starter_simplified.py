@@ -111,14 +111,38 @@ def _core_tables(order: tuple[str, str, str], positions: str, last_index: int) -
     No plugboard. Rotor stepping occurs once BEFORE each table is sampled.
     It reuses Phase 1's public Rotor interface, not private machine fields.
     """
-    # TODO 4: Construct three Phase 1 Rotor objects and a Reflector.
-    # For i in range(last_index + 1):
-    #   * check notch states BEFORE movement
-    #   * advance the necessary rotors
-    #   * for every contact x=0..25, calculate rotor-only transformation
-    #     R_i(x) using forward rotor trip, reflector, backward rotor trip
-    # Return a list of length last_index+1, each a tuple of 26 indices.
-    raise NotImplementedError('TODO 4: _core_tables')
+    # Build the three rotors from the historical specs, and the reflector.
+    rotors = []
+    for name, letter in zip(order, positions):
+        wiring, notch = ROTOR_SPECS[name]
+        rotors.append(Rotor(name, wiring, notch, position=letter))
+    left, middle, right = rotors
+    reflector = Reflector(REFLECTOR_B)
+
+    tables = []
+    for _ in range(last_index + 1):
+        # Read both notch flags BEFORE any rotor moves (double-step rule).
+        middle_at_notch = middle.at_notch
+        right_at_notch = right.at_notch
+        if middle_at_notch:
+            left.advance()
+        if middle_at_notch or right_at_notch:
+            middle.advance()
+        right.advance()
+
+        # R_i(x): forward through right/middle/left, reflect, then back
+        # through left/middle/right. No plugboard is involved.
+        table = []
+        for x in range(26):
+            signal = x
+            for rotor in (right, middle, left):
+                signal = rotor.forward(signal)
+            signal = reflector.reflect(signal)
+            for rotor in (left, middle, right):
+                signal = rotor.backward(signal)
+            table.append(signal)
+        tables.append(tuple(table))
+    return tables
 
 
 def _assign(mapping: dict[str, str], a: str, b: str) -> bool:
@@ -206,15 +230,49 @@ class BombeSimulator:
         An unvisited edge remains UNCHECKED; a success is a *possible* stop,
         not proof that a complete plugboard consistent with the crib exists.
         """
-        # TODO 5: Build rotor-only permutation tables with _core_tables.
-        # Let S be the unknown reciprocal plugboard, R_i the rotor+reflector
-        # core at absolute index i: S(C_i) = R_i(S(P_i)).
-        # Begin with S(test_letter)=guessed_partner and its reciprocal.
-        # Propagate until nothing new is learned. Contradictions must raise
-        # ValueError. Reject > max_pairs nontrivial swaps.
-        # Return partial mapping, pair list, fixed letters, and counts of
-        # checked / unresolved menu edges (see instructor specification).
-        raise NotImplementedError('TODO 5: BombeSimulator.propagate')
+        test_letter = str(test_letter).upper()
+        guessed_partner = str(guessed_partner).upper()
+        for letter in (test_letter, guessed_partner):
+            if len(letter) != 1 or letter not in ALPHABET:
+                raise ValueError('Expected one uppercase letter A-Z')
+
+        # One rotor-only permutation per absolute message index.
+        tables = _core_tables(order, positions, menu.edges[-1][0])
+
+        # Start from the hypothesis; _assign records both directions and
+        # raises ValueError on any contradiction.
+        mapping: dict[str, str] = {}
+        _assign(mapping, test_letter, guessed_partner)
+
+        # Keep sweeping the menu until a full pass learns nothing new.
+        changed = True
+        while changed:
+            changed = False
+            for index, plain, cipher in menu.edges:
+                table = tables[index]
+                # S(C) = R(S(P)), and R undoes itself, so S(P) = R(S(C)) too.
+                if plain in mapping:
+                    out = ALPHABET[table[ALPHABET.index(mapping[plain])]]
+                    changed |= _assign(mapping, cipher, out)
+                if cipher in mapping:
+                    out = ALPHABET[table[ALPHABET.index(mapping[cipher])]]
+                    changed |= _assign(mapping, plain, out)
+            if _pair_count(mapping) > max_pairs:
+                raise ValueError('Too many plugboard pairs')
+
+        # An edge is checked once its letters are known; the rest stay open.
+        checked = sum(1 for _i, plain, _c in menu.edges if plain in mapping)
+        return {
+            'order': tuple(order),
+            'positions': positions.upper(),
+            'test_letter': test_letter,
+            'guessed_partner': guessed_partner,
+            'mapping': dict(sorted(mapping.items())),
+            'pairs': tuple(sorted(a + b for a, b in mapping.items() if a < b)),
+            'fixed_letters': tuple(sorted(a for a, b in mapping.items() if a == b)),
+            'checked_edges': checked,
+            'unresolved_edges': len(menu.edges) - checked,
+        }
 
     def run_menu(self, menu: CribMenu, order: tuple[str, str, str],
                  positions_to_try, test_letter: str | None = None,
