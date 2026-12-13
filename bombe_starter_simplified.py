@@ -21,7 +21,7 @@ from __future__ import annotations
 from collections import Counter
 from itertools import permutations, product
 
-from enigma_starter_simplified import (
+from enigma import (
     ALPHABET, ROTOR_SPECS, REFLECTOR_B,
     Rotor, Reflector, make_machine,
 )
@@ -46,10 +46,13 @@ def crib_alignments(ciphertext: str, crib: str) -> list[int]:
     >>> crib_alignments('AXYZ', 'A')
     [1, 2, 3]
     """
-    # TODO 1: Slide the crib over the ciphertext. Discard every offset
-    # with any plaintext/ciphertext letter collision (Enigma never
-    # enciphers a letter to itself). Return sorted zero-based offsets.
-    raise NotImplementedError('TODO 1: crib_alignments')
+    ciphertext = normalize(ciphertext)
+    crib = normalize(crib)
+    # Slide the crib along the ciphertext; keep an offset only if no
+    # plaintext letter sits above the same ciphertext letter.
+    return [offset
+            for offset in range(len(ciphertext) - len(crib) + 1)
+            if all(p != c for p, c in zip(crib, ciphertext[offset:offset + len(crib)]))]
 
 
 class CribMenu:
@@ -88,13 +91,18 @@ class CribMenu:
 
     def degrees(self) -> dict[str, int]:
         """Count incident edges; a repeated letter may make a useful test letter."""
-        # TODO 2: Return the incident edge count for each letter.
-        raise NotImplementedError('TODO 2: CribMenu.degrees')
+        # Every edge touches two letters: its plaintext and its ciphertext letter.
+        count = Counter()
+        for _index, plain, cipher in self._edges:
+            count[plain] += 1
+            count[cipher] += 1
+        return dict(count)
 
     def suggested_test_letter(self) -> str:
         """Choose a frequently occurring letter in the menu (ties alphabetical)."""
-        # TODO 2: Prefer the highest-degree letter; alphabetically on ties.
-        raise NotImplementedError('TODO 2: suggested_test_letter')
+        degree = self.degrees()
+        # Highest degree first; on a tie, the alphabetically first letter wins.
+        return min(degree, key=lambda letter: (-degree[letter], letter))
 
 
 def _core_tables(order: tuple[str, str, str], positions: str, last_index: int) -> list[tuple[int, ...]]:
@@ -164,12 +172,28 @@ class BombeSimulator:
         >>> c = make_machine(positions='ABC').process_text('HELLOWORLD')
         >>> ('I', 'II', 'III'), 'ABC', 0  # doctest: +SKIP
         """
-        # TODO 3: Exhaustively try each allowed rotor order, three-letter
-        # starting windows, and valid crib offset using make_machine(...).
-        # Decrypt from index 0, since stepping before the crib still matters.
-        # Return ALL matches as (order_tuple, windows, offset), in exploration
-        # order, not just the first match.
-        raise NotImplementedError('TODO 3: search_no_plugboard')
+        # Default: every ordering of the three rotors, every starting window,
+        # and every crib offset that passes the no-self-encryption test.
+        if orders is None:
+            orders = list(permutations(ROTOR_SPECS, 3))
+        allowed = self.alignments()
+        offsets = allowed if offsets is None else [o for o in offsets if o in allowed]
+        if positions is None:
+            positions = [''.join(p) for p in product(ALPHABET, repeat=3)]
+
+        matches = []
+        for order in orders:
+            for windows in positions:
+                for offset in offsets:
+                    end = offset + len(self._crib)
+                    # Decrypt from index 0, because the rotors stepped once per
+                    # letter BEFORE the crib starts. Stopping at the end of the
+                    # crib saves time; nothing after it matters.
+                    plain = make_machine(positions=windows, order=order).process_text(
+                        self._ciphertext[:end])
+                    if plain[offset:end] == self._crib:
+                        matches.append((tuple(order), windows, offset))
+        return matches
 
     def propagate(self, menu: CribMenu, order: tuple[str, str, str], positions: str,
                   test_letter: str, guessed_partner: str, max_pairs: int = 10) -> dict:
